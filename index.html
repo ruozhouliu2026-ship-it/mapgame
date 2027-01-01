@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MapGame · 中华文明时空地图</title>
+<meta name="description" content="拖动时间滑杆看两千年版图变迁，猜朝代小游戏。古图来自中央研究院 CCTS。">
+<style>
+body{margin:0;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#141210;color:#f0e9dc}
+header{padding:14px 18px 6px;display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
+h1{font-size:22px;margin:0;letter-spacing:.5px}
+.sub{color:#b8ab90;font-size:13px}
+#map{position:relative;height:62vh;min-height:380px;margin:10px 14px;overflow:hidden;border-radius:14px;border:1px solid #4a4033;background:#dfe8dd;cursor:grab;touch-action:none;user-select:none}
+#map:active{cursor:grabbing}
+#map img{position:absolute;width:256px;height:256px;pointer-events:none}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 18px}
+button{background:#2a251e;color:#f0e9dc;border:1px solid #5a4f3d;border-radius:9px;padding:7px 13px;cursor:pointer;font-size:14px}
+button.on{background:#b5893c;color:#141210;border-color:#b5893c;font-weight:700}
+button.right{background:#3d7a44;color:#fff;border-color:#3d7a44}
+button.wrong{background:#9c3b32;color:#fff;border-color:#9c3b32}
+#era{font-size:26px;font-weight:700;min-width:78px}
+#note{color:#b8ab90;font-size:14px;padding:2px 18px 4px}
+input[type=range]{accent-color:#b5893c}
+#time{flex:1;min-width:160px}
+.src{font-size:12px;color:#8a7d63;padding:8px 18px 18px;line-height:1.6}
+#quiz{display:none}
+#score{font-weight:700;color:#e5c57a}
+</style></head><body>
+<header><h1>MapGame · 中华文明时空地图</h1><span class="sub">拖滑杆走两千年，或来猜朝代</span></header>
+<div id="map"></div>
+<div class="bar">
+  <button id="mode-explore" class="on">时空滑杆</button>
+  <button id="mode-quiz">猜朝代</button>
+  <span id="era">唐</span>
+  <span id="score"></span>
+</div>
+<div class="bar" id="explore-bar">
+  <button id="play">▶ 播放</button>
+  <input id="time" type="range" min="0" max="16" step="1" value="9">
+  <label style="font-size:13px">古图透明度 <input id="op" type="range" min="0" max="100" value="85" style="width:90px;vertical-align:middle"></label>
+</div>
+<div class="bar" id="quiz"></div>
+<div class="bar">
+  <button data-place="china">全国</button>
+  <button data-place="changsha">长沙</button>
+  <button data-place="xian">西安</button>
+  <button data-place="kaifeng">开封</button>
+  <button data-place="nanjing">南京</button>
+  <button id="zoomout">－</button><button id="zoomin">＋</button>
+  <button id="traffic">唐交通路线</button>
+  <button id="hunan">湖南民国地形图</button>
+</div>
+<div id="note"></div>
+<div class="src">拖动地图平移，＋/－缩放。古图来源：中央研究院《中華文明之時空基礎架構》CCTS（gis.sinica.edu.tw/ccts）；现代底图 © OpenStreetMap contributors。本站为非商业研究小样。</div>
+<script>
+var ERAS=[
+["商","shang","png","约公元前1600—前1046年，黄河中下游的方国世界"],
+["西周","Xijhou","png","分封天下，诸侯林立"],
+["春秋","spring_autumn","png","列国争霸，礼崩乐坏"],
+["战国","warring_states","png","七雄并立，变法图强"],
+["秦","bc0210","png","公元前210年，第一次大一统"],
+["西汉","bc0007","png","公元前7年，汉家天下"],
+["东汉","ad0140","png","140年，洛阳为都"],
+["三国","ad0262","png","262年，魏蜀吴鼎立将终"],
+["隋","ad0612","png","612年，短暂而关键的统一"],
+["唐","ad0741","png","741年，开元盛世的版图"],
+["北宋","ad1111","png","1111年，汴京繁华"],
+["南宋","ad1208","png","1208年，偏安江南"],
+["元","ad1330","png","1330年，行省制度的源头"],
+["明","ad1582","png","1582年，张居正时代的版图"],
+["清","ad1820","png","1820年，嘉庆年间的疆域"],
+["民国","China_Map_1937","png","1937年《中華民國全圖》"],
+["今天",null,null,"现代地图，古图层已撤下"]];
+var PLACES={china:[32.5,108,5],changsha:[28.23,112.94,8],xian:[34.34,108.94,8],kaifeng:[34.8,114.31,8],nanjing:[32.06,118.8,8]};
+var map=document.getElementById('map'),eraEl=document.getElementById('era'),noteEl=document.getElementById('note');
+var slider=document.getElementById('time'),opEl=document.getElementById('op'),quizEl=document.getElementById('quiz'),scoreEl=document.getElementById('score');
+var zoom=5,cx=0,cy=0,trafficOn=false,hunanOn=false,timer=null,mode='explore';
+var quizIdx=9,score=0,total=0,answered=false;
+function ll2px(lat,lon,z){var s=256*Math.pow(2,z);var r=lat*Math.PI/180;return[(lon+180)/360*s,(1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*s];}
+function setCenter(lat,lon,z){zoom=z;var p=ll2px(lat,lon,z);cx=p[0];cy=p[1];render();}
+function curEra(){return mode==='quiz'?ERAS[quizIdx]:ERAS[+slider.value];}
+function tileImg(src,l,t,o){var im=document.createElement('img');im.src=src;im.style.left=l+'px';im.style.top=t+'px';if(o!=null)im.style.opacity=o;im.draggable=false;map.appendChild(im);}
+function render(){
+ var w=map.clientWidth||800,h=map.clientHeight||440,era=curEra();
+ eraEl.textContent=hunanOn?'湖南民国地形图':(mode==='quiz'&&!answered?'？？？':era[0]);
+ noteEl.textContent=hunanOn?'1:50,000 地形图，长沙一带只到 z8；拖时间滑杆可回到朝代图':(mode==='quiz'&&!answered?'看版图和地名，猜这是哪个朝代':era[3]);
+ map.innerHTML='';
+ var tlx=cx-w/2,tly=cy-h/2,x0=Math.floor(tlx/256),x1=Math.floor((tlx+w)/256),y0=Math.floor(tly/256),y1=Math.floor((tly+h)/256);
+ var maxT=Math.pow(2,zoom)-1,op=opEl.value/100;
+ for(var ty=y0;ty<=y1;ty++)for(var tx=x0;tx<=x1;tx++){
+  if(tx<0||ty<0||tx>maxT||ty>maxT)continue;
+  var l=tx*256-tlx,t=ty*256-tly;
+  tileImg('https://tile.openstreetmap.org/'+zoom+'/'+tx+'/'+ty+'.png',l,t,null);
+  var layer=hunanOn?'China_50K_Hunan':era[1],fmt=hunanOn?'png':era[2];
+  if(layer)tileImg('https://gis.sinica.edu.tw/ccts/file-exists.php?img='+layer+'-'+fmt+'-'+zoom+'-'+tx+'-'+ty,l,t,op);
+  if(trafficOn)tileImg('https://gis.sinica.edu.tw/ccts/file-exists.php?img=Tang_TrafficRoute-jpg-'+zoom+'-'+tx+'-'+ty,l,t,.75);
+ }
+}
+slider.addEventListener('input',function(){if(hunanOn){hunanOn=false;document.getElementById('hunan').classList.remove('on');}render();});
+opEl.addEventListener('input',render);
+document.getElementById('play').addEventListener('click',function(){
+ if(timer){clearInterval(timer);timer=null;this.textContent='▶ 播放';return;}
+ this.textContent='⏸ 暂停';var btn=this;
+ timer=setInterval(function(){slider.value=(+slider.value+1)%ERAS.length;if(hunanOn){hunanOn=false;document.getElementById('hunan').classList.remove('on');}render();},1600);
+});
+document.querySelectorAll('[data-place]').forEach(function(b){b.addEventListener('click',function(){var p=PLACES[b.dataset.place];setCenter(p[0],p[1],p[2]);});});
+function zoomBy(d){var nz=Math.max(4,Math.min(11,zoom+d));if(nz===zoom)return;var f=Math.pow(2,nz-zoom);cx*=f;cy*=f;zoom=nz;render();}
+document.getElementById('zoomin').addEventListener('click',function(){zoomBy(1);});
+document.getElementById('zoomout').addEventListener('click',function(){zoomBy(-1);});
+document.getElementById('traffic').addEventListener('click',function(){trafficOn=!trafficOn;this.classList.toggle('on',trafficOn);render();});
+document.getElementById('hunan').addEventListener('click',function(){hunanOn=!hunanOn;this.classList.toggle('on',hunanOn);if(hunanOn)setCenter(28.23,112.94,8);else render();});
+function setMode(m){
+ mode=m;
+ document.getElementById('mode-explore').classList.toggle('on',m==='explore');
+ document.getElementById('mode-quiz').classList.toggle('on',m==='quiz');
+ document.getElementById('explore-bar').style.display=m==='explore'?'flex':'none';
+ quizEl.style.display=m==='quiz'?'flex':'none';
+ if(m==='quiz')newQuiz();else{scoreEl.textContent='';render();}
+}
+document.getElementById('mode-explore').addEventListener('click',function(){setMode('explore');});
+document.getElementById('mode-quiz').addEventListener('click',function(){setMode('quiz');});
+function shuffle(a){for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=a[i];a[i]=a[j];a[j]=t;}return a;}
+function newQuiz(){
+ answered=false;hunanOn=false;document.getElementById('hunan').classList.remove('on');
+ quizIdx=Math.floor(Math.random()*16);
+ var opts=shuffle([quizIdx].concat(shuffle([0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15].filter(function(i){return i!==quizIdx;})).slice(0,3)));
+ quizEl.innerHTML='';
+ opts.forEach(function(i){
+  var b=document.createElement('button');b.textContent=ERAS[i][0];
+  b.addEventListener('click',function(){
+   if(answered)return;answered=true;total++;
+   if(i===quizIdx){score++;b.classList.add('right');}else{b.classList.add('wrong');}
+   quizEl.querySelectorAll('button').forEach(function(x){if(x.textContent===ERAS[quizIdx][0])x.classList.add('right');});
+   scoreEl.textContent='得分 '+score+' / '+total;
+   var nb=document.createElement('button');nb.textContent='下一题 →';nb.className='on';
+   nb.addEventListener('click',newQuiz);quizEl.appendChild(nb);
+   render();
+  });
+  quizEl.appendChild(b);
+ });
+ scoreEl.textContent='得分 '+score+' / '+total;
+ var places=Object.values(PLACES);var p=places[Math.floor(Math.random()*places.length)];
+ setCenter(p[0],p[1],Math.min(p[2],7));
+}
+var drag=null;
+map.addEventListener('pointerdown',function(e){drag={x:e.clientX,y:e.clientY,cx:cx,cy:cy};map.setPointerCapture(e.pointerId);});
+map.addEventListener('pointermove',function(e){if(!drag)return;cx=drag.cx-(e.clientX-drag.x);cy=drag.cy-(e.clientY-drag.y);render();});
+map.addEventListener('pointerup',function(){drag=null;});
+map.addEventListener('pointercancel',function(){drag=null;});
+window.addEventListener('resize',render);
+setCenter(32.5,108,5);
+</script></body></html>
